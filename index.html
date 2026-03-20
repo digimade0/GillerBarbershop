@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Giller Barbershop</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body { margin:0; font-family:Arial; background:#f5f5f5; color:#111; } 
+    header { background:#fff; padding:10px; text-align:center; border-bottom:1px solid #ccc; color:#111; position:relative; display:flex; justify-content:center; align-items:center; gap:10px; flex-wrap:wrap; }
+    header button { padding:5px 10px; cursor:pointer; border:none; border-radius:4px; background:#ddd; color:#111; font-size:14px; display:flex; align-items:center; gap:5px; }
+    .login { max-width:320px; margin:80px auto; background:#fff; padding:20px; text-align:center; border:1px solid #ccc; border-radius:8px; color:#111; }
+    table { width:100%; border-collapse: collapse; margin-top:10px; font-size:14px; }
+    th, td { border:1px solid #ccc; padding:6px; text-align:center; }
+    th { background:#eee; }
+    .slot-btn { padding:5px 8px; border:none; border-radius:4px; cursor:pointer; font-size:14px; width:100%; }
+    .available { background:#fff; color:#111; border:1px solid #ccc; }
+    .walkin { background:#3498db; color:white; }
+    .booked { background:#e74c3c; color:white; cursor:not-allowed; }
+    .past { background:#aaa; color:white; cursor:not-allowed; }
+    .grab-handle img { width:16px; cursor:grab; }
+    .info-cell { display:flex; gap:5px; }
+    .info-cell input { width:50%; }
+    @media (max-width: 400px){
+      .login { margin:50px 10px; padding:15px; }
+      th, td { font-size:12px; padding:4px; }
+      header button { padding:4px 8px; font-size:12px; }
+      .info-cell input { width:48%; font-size:12px; }
+      .grab-handle img { width:14px; }
+    }
+    tr.selected { background:#ffeaa7; }
+  </style>
+</head>
+<body>
+
+<!-- LOGIN -->
+<div id="loginPage" class="login">
+  <h2>
+    <img src="Barber Shop.png" alt="Barber Shop" style="height:32px; vertical-align:middle; margin-right:5px;">
+    Giller Barbershop
+  </h2>
+  <div style="text-align:left;">
+    <label>Time In</label>
+    <select id="timeIn"></select>
+  </div>
+  <div style="margin-top:10px; text-align:left;">
+    <label>Time Out</label>
+    <select id="timeOut"></select>
+  </div>
+  <button style="margin-top:20px; width:100%;" onclick="login()">Start Day</button>
+</div>
+
+<!-- APP -->
+<div id="app" style="display:none;">
+  <header>
+    <button onclick="logout()">
+      <img src="back.png" alt="Back" style="height:16px; vertical-align:middle;">
+    </button>
+    <span style="display:flex; align-items:center; gap:5px;">
+      <img src="Barber Shop.png" alt="Barber Shop" style="height:24px; vertical-align:middle;">
+      GILLER BARBERSHOP - <span id="barberTime"></span>
+    </span>
+    <button onclick="resetBookings()">
+      <img src="reset.png" alt="Reset" style="height:16px; vertical-align:middle;">
+    </button>
+    <button onclick="togglePastCollapse()" id="collapseBtn">Collapse Past</button>
+  </header>
+
+  <div class="content">
+    <table id="slotTable">
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Info (Name / Contact)</th>
+          <th>Grab</th>
+          <th>Reserved</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+let startHour = 8, endHour = 21;
+const slotDuration = 20;
+let bookings = JSON.parse(localStorage.getItem("bookings")) || {};
+const todayKey = new Date().toDateString();
+let selectedSlot = null;
+let pastCollapsed = JSON.parse(localStorage.getItem("pastCollapsed")) || false; // load collapse state
+
+// DAILY RESET
+if(localStorage.getItem("currentDay") !== todayKey){
+  bookings = {};
+  localStorage.setItem("bookings", JSON.stringify(bookings));
+  localStorage.setItem("currentDay", todayKey);
+}
+
+// ELEMENTS
+const loginPage = document.getElementById("loginPage");
+const app = document.getElementById("app");
+const timeIn = document.getElementById("timeIn");
+const timeOut = document.getElementById("timeOut");
+const slotTableBody = document.querySelector("#slotTable tbody");
+const barberTime = document.getElementById("barberTime");
+const collapseBtn = document.getElementById("collapseBtn");
+
+// TIME OPTIONS
+function populateTimeOptions(){
+  for(let i=5;i<=23;i++){
+    let t=formatHour(i);
+    timeIn.innerHTML += `<option value="${i}">${t}</option>`;
+    timeOut.innerHTML += `<option value="${i}">${t}</option>`;
+  }
+}
+function formatHour(h){ let p=h>=12?"PM":"AM"; let hh=h%12||12; return `${hh}:00 ${p}`; }
+function formatTime(h,m){ let p=h>=12?"PM":"AM"; let hh=h%12||12; return `${hh}:${m.toString().padStart(2,"0")} ${p}`; }
+
+// LOGIN / LOGOUT
+function login(){
+  startHour = parseInt(timeIn.value);
+  endHour = parseInt(timeOut.value);
+  barberTime.innerHTML = `${formatHour(startHour)} - ${formatHour(endHour)}`;
+  loginPage.style.display = "none";
+  app.style.display = "block";
+  localStorage.setItem("isLoggedIn", true);
+  localStorage.setItem("startHour", startHour);
+  localStorage.setItem("endHour", endHour);
+  generateSlots();
+}
+function logout(){
+  app.style.display = "none";
+  loginPage.style.display = "block";
+  localStorage.setItem("isLoggedIn", false);
+}
+
+// RESET BOOKINGS
+function resetBookings(){
+  if(confirm("Are you sure you want to reset all bookings for today?")){
+    bookings = {};
+    localStorage.setItem("bookings", JSON.stringify(bookings));
+    generateSlots();
+  }
+}
+
+// COLLAPSE / EXPAND PAST
+function togglePastCollapse(){
+  pastCollapsed = !pastCollapsed;
+  localStorage.setItem("pastCollapsed", pastCollapsed); // save state
+  updatePastRows();
+}
+
+function updatePastRows(){
+  collapseBtn.innerText = pastCollapsed ? "Expand Past" : "Collapse Past";
+  const pastRows = slotTableBody.querySelectorAll("tr .slot-btn.past");
+  pastRows.forEach(btn => btn.closest("tr").style.display = pastCollapsed ? "none" : "table-row");
+}
+
+// MOVE CUSTOMER
+function moveCustomerShiftUp(fromKey, toKey){
+  if(fromKey === toKey) return;
+  const keys = Object.keys(bookings);
+  keys.sort((a,b)=>{
+    const getMinutes = k=>{
+      let time = k.split("-")[0];
+      let [hm, period] = time.split(" ");
+      let [h,m] = hm.split(":").map(Number);
+      if(period==="PM" && h!==12) h+=12;
+      if(period==="AM" && h===12) h=0;
+      return h*60+m;
+    };
+    return getMinutes(a)-getMinutes(b);
+  });
+  const fromIndex = keys.indexOf(fromKey);
+  const toIndex = keys.indexOf(toKey);
+  if(fromIndex===-1 || toIndex===-1) return;
+
+  const moving = {...bookings[fromKey]};
+  if(fromIndex < toIndex){
+    for(let i=fromIndex;i<toIndex;i++) bookings[keys[i]] = {...bookings[keys[i+1]]};
+  } else {
+    for(let i=fromIndex;i>toIndex;i--) bookings[keys[i]] = {...bookings[keys[i-1]]};
+  }
+  bookings[toKey] = moving;
+  saveBookings();
+  generateSlots();
+}
+
+// GENERATE SLOTS
+function generateSlots(){
+  slotTableBody.innerHTML = "";
+  const now = new Date();
+  const currentMinutes = now.getHours()*60 + now.getMinutes();
+
+  for(let h=startHour; h<endHour; h++){
+    for(let i=0;i<3;i++){
+      let s=i*slotDuration, e=s+slotDuration;
+      let key = `${formatTime(h,s)}-${formatTime(h,e)}`;
+      if(!bookings[key]) bookings[key] = { name:"", contact:"", reserved:false, walkin:false };
+
+      let row = document.createElement("tr");
+      row.dataset.key = key;
+
+      // TIME BUTTON
+      let timeCell = document.createElement("td");
+      let btn = document.createElement("button");
+      const slotStartMinutes = h*60+s;
+
+      if(slotStartMinutes < currentMinutes){
+        btn.className="slot-btn past"; 
+        btn.innerText = key + " (Past)"; 
+        btn.disabled=true;
+        row.style.display = pastCollapsed ? "none" : "table-row"; // hide if collapsed
+      } else if(bookings[key].reserved){
+        btn.className="slot-btn booked"; 
+        btn.innerText = key + "  (RESERVED)"; 
+        btn.disabled=true;
+      } else if(bookings[key].walkin){
+        btn.className="slot-btn walkin"; 
+        btn.innerText = key + "  (WALK IN)"; 
+        btn.disabled=false;
+      } else {
+        btn.className="slot-btn available";
+        btn.innerText = key;
+        btn.disabled=false;
+        btn.onclick=()=>{ 
+          bookings[key].walkin=true; 
+          saveBookings(); 
+          generateSlots(); 
+        };
+      }
+      timeCell.appendChild(btn); 
+      row.appendChild(timeCell);
+
+      // INFO CELL
+      let infoCell = document.createElement("td");
+      infoCell.className="info-cell";
+      let nameInput=document.createElement("input"); nameInput.placeholder="Name"; nameInput.value=bookings[key].name;
+      nameInput.onchange=e=>{ bookings[key].name=e.target.value; saveBookings(); };
+      let contactInput=document.createElement("input"); contactInput.placeholder="Contact"; contactInput.value=bookings[key].contact;
+      contactInput.onchange=e=>{ bookings[key].contact=e.target.value; saveBookings(); };
+      infoCell.appendChild(nameInput); infoCell.appendChild(contactInput); row.appendChild(infoCell);
+
+      // GRAB HANDLE
+      let grabCell=document.createElement("td");
+      let grab=document.createElement("span");
+      grab.className="grab-handle";
+      let img=document.createElement("img");
+      img.src="hamburger.png";
+      img.alt="Grab";
+      grab.appendChild(img);
+      grab.draggable=true;
+      grab.title="Drag to move customer";
+
+      grab.addEventListener("dragstart", e=>e.dataTransfer.setData("text/plain", key));
+      grab.addEventListener("click", e=>{
+        e.stopPropagation();
+        if(selectedSlot===null && (bookings[key].reserved || bookings[key].walkin)){
+          selectedSlot=key;
+          row.classList.add("selected");
+        } else if(selectedSlot){
+          moveCustomerShiftUp(selectedSlot,key);
+          selectedSlot=null;
+        }
+      });
+
+      grabCell.appendChild(grab);
+      row.appendChild(grabCell);
+
+      // RESERVED TOGGLE
+      let reservedCell=document.createElement("td");
+      let toggle=document.createElement("button");
+      toggle.innerText=bookings[key].reserved?"Yes":"No";
+      toggle.style.background=bookings[key].reserved?"#e74c3c":"#2ecc71";
+      toggle.style.color="white"; toggle.style.border="none"; toggle.style.borderRadius="4px"; toggle.style.cursor="pointer";
+      toggle.onclick=()=>{
+        bookings[key].reserved=!bookings[key].reserved;
+        if(bookings[key].reserved) bookings[key].walkin=false;
+        saveBookings(); generateSlots();
+      };
+      reservedCell.appendChild(toggle); row.appendChild(reservedCell);
+
+      // DRAG OVER & DROP
+      row.addEventListener("dragover", e=>e.preventDefault());
+      row.addEventListener("drop", e=>{
+        const fromKey=e.dataTransfer.getData("text/plain");
+        moveCustomerShiftUp(fromKey,key);
+      });
+
+      slotTableBody.appendChild(row);
+    }
+  }
+  updatePastRows(); // apply collapse state after generating slots
+}
+
+// SAVE BOOKINGS
+function saveBookings(){ localStorage.setItem("bookings", JSON.stringify(bookings)); }
+
+// AUTO LOGIN
+if(JSON.parse(localStorage.getItem("isLoggedIn"))){
+  startHour=parseInt(localStorage.getItem("startHour"))||8;
+  endHour=parseInt(localStorage.getItem("endHour"))||21;
+  barberTime.innerHTML=`${formatHour(startHour)} - ${formatHour(endHour)}`;
+  loginPage.style.display="none"; app.style.display="block";
+  generateSlots();
+}
+
+populateTimeOptions();
+</script>
+
+</body>
+</html>
